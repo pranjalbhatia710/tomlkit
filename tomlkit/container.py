@@ -1268,6 +1268,7 @@ class OutOfOrderTableProxy(_CustomDict):  # type: ignore[type-arg]
                 del self._tables_map[_key]
                 self[key] = value
                 return
+            part = self._tables[map_indices[0]].value
             self._tables[map_indices[0]][key] = value
         elif self._tables:
             table_index = 0
@@ -1288,12 +1289,26 @@ class OutOfOrderTableProxy(_CustomDict):  # type: ignore[type-arg]
                         if not table.is_super_table():
                             table_index = i
                             break
+            part = self._tables[table_index].value
             self._tables[table_index][key] = value
             self._tables_map[_key] = [table_index]
         else:
+            part = self._container
             self._container[key] = value
 
-        self._internal_container[key] = value
+        internal = self._internal_container
+        internal[key] = value
+        # A plain value was converted to an item twice: for the table that gets
+        # rendered and for the merged view. Keep the rendered item in the view,
+        # so that later changes made through ``self[key]`` reach the document.
+        idx = internal._map.get(_key)
+        if isinstance(idx, int):
+            stored = part.item(_key)
+            if isinstance(stored, Item):
+                internal._body[idx] = (internal._body[idx][0], stored)
+                dict.__setitem__(internal, _key.key, stored.value)
+                value = stored
+
         if key is not None:
             dict.__setitem__(self, key, value)
 

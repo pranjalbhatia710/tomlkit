@@ -16,6 +16,7 @@ from tomlkit import parse
 from tomlkit import ws
 from tomlkit._utils import _utc
 from tomlkit.api import document
+from tomlkit.container import OutOfOrderTableProxy
 from tomlkit.exceptions import NonExistentKey
 from tomlkit.exceptions import ParseError
 from tomlkit.exceptions import TOMLKitError
@@ -933,6 +934,99 @@ def test_out_of_order_proxy_can_replace_new_key(initial: Any, replacement: Any) 
     assert proxy["new"] == replacement
     assert parse(doc.as_string()).unwrap() == {
         "a": {"b": {"x": 1}, "existing": 3, "new": replacement},
+        "other": {"y": 2},
+    }
+
+
+def _setdefault_dict(proxy: Any) -> None:
+    proxy.setdefault("new", {})["k"] = 1
+
+
+def _setdefault_list(proxy: Any) -> None:
+    proxy.setdefault("new", []).append(1)
+
+
+def _setdefault_nested(proxy: Any) -> None:
+    proxy.setdefault("new", {}).setdefault("sub", {}).setdefault("k", []).append(1)
+
+
+def _set_dict(proxy: Any) -> None:
+    proxy["new"] = {}
+    proxy["new"]["k"] = 1
+
+
+def _set_list_of_dicts(proxy: Any) -> None:
+    proxy["new"] = [{"k": 1}]
+    proxy["new"].append({"k": 2})
+
+
+def _update(proxy: Any) -> None:
+    proxy.update({"new": {"k": 1}})
+    proxy["new"]["j"] = 2
+
+
+def _replace_table(proxy: Any) -> None:
+    proxy["b"] = {"k": 1}
+    proxy["b"]["j"] = 2
+    del proxy["b"]["k"]
+
+
+def _replace_value_with_table(proxy: Any) -> None:
+    proxy["existing"] = {}
+    proxy["existing"]["k"] = 1
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        _setdefault_dict,
+        _setdefault_list,
+        _setdefault_nested,
+        _set_dict,
+        _set_list_of_dicts,
+        _update,
+        _replace_table,
+        _replace_value_with_table,
+    ],
+)
+@pytest.mark.parametrize("path", [["a"], ["r", "a"]])
+def test_out_of_order_proxy_edits_of_a_new_value_reach_the_document(
+    path: list[str], edit: Callable[[Any], None]
+) -> None:
+    name = ".".join(path)
+    doc = parse(f"[{name}.b]\nx=1\n[other]\ny=2\n[{name}]\nexisting=3\n")
+    expected = doc.unwrap()
+    proxy: Any = doc
+    plain: Any = expected
+    for key in path:
+        proxy = proxy[key]
+        plain = plain[key]
+    assert isinstance(proxy, OutOfOrderTableProxy)
+
+    edit(proxy)
+    edit(plain)
+
+    assert parse(doc.as_string()).unwrap() == expected
+    assert doc.unwrap() == expected
+    assert proxy.unwrap() == plain
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("new", True, {"new": True}),
+        ("new", False, {"new": False}),
+        (tomlkit.key(["new", "k"]), 1, {"new": {"k": 1}}),
+    ],
+)
+def test_out_of_order_proxy_can_set_boolean_and_dotted_key(
+    key: Any, value: Any, expected: dict[str, Any]
+) -> None:
+    doc = parse("[a.b]\nx=1\n[other]\ny=2\n[a]\nexisting=3\n")
+    doc["a"][key] = value
+
+    assert parse(doc.as_string()).unwrap() == {
+        "a": {"b": {"x": 1}, "existing": 3, **expected},
         "other": {"y": 2},
     }
 
